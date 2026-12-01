@@ -1,6 +1,6 @@
 # QuickCull codebase map
 
-Verified against `f09473a` (2026-11-12). Native macOS 14+ photo-culling app: SwiftUI/AppKit views in `QuickCull/`, all logic and tests in `QuickCullCore/`; no third-party deps except LibRaw, which is built. Start at `QuickCull/QuickCullApp.swift:48`; learn `AppState` (`QuickCullCore/App/AppState.swift:28`) first.
+Verified against `1201abc` (2026-12-01). Native macOS 14+ photo-culling app: SwiftUI/AppKit views in `QuickCull/`, all logic and tests in `QuickCullCore/`; no third-party deps except LibRaw, which is built. Start at `QuickCull/QuickCullApp.swift:48`; learn `AppState` (`QuickCullCore/App/AppState.swift:28`) first.
 
 Maintenance: after adding, moving, or deleting a source file, update the File index and bump `Verified against` to the commit you checked.
 
@@ -105,7 +105,7 @@ Fixtures: 11 pinned raw samples in `QuickCullCoreTests/Fixtures/raws/` are track
 
 - `xcodebuild` is the only authoritative type check. The editor's Swift language server reports cross-file "Cannot find type" noise; see `AGENTS.md`.
 - The Xcode project uses `PBXFileSystemSynchronizedRootGroup`: a new file under `QuickCull/`, `QuickCullCore/` or `QuickCullCoreTests/` joins its target automatically. Do not add file references by hand.
-- `docs/audits/2026-11-08-code-quality-audit-round3.md` is a snapshot at baseline `bdbcb97` (it says 272 tests; the tree has 311). Treat its states, counts and line anchors as historical.
+- `docs/audits/2026-11-08-code-quality-audit-round3.md` is a snapshot at baseline `bdbcb97` (it says 272 tests; the tree has 322). Treat its states, counts and line anchors as historical.
 - Flags live only in memory. There is no flags file, no undo log and no persistence layer to change.
 - Cache identity comes from `RawFileIdentity.fileID`, which resolves symlinks. A duplicate photo or a stale preview is usually an identity or cache-key bug, not a decode bug.
 - `Scripts/verify-control-bar.swift` and `Scripts/verify-dropdown.swift` mirror the app UI by hand and are not built by Xcode; update them when `ScrubView` or `DropdownMenu` changes.
@@ -127,6 +127,7 @@ Fixtures: 11 pinned raw samples in `QuickCullCoreTests/Fixtures/raws/` are track
 `QuickCullCore/Concurrency/`
 
 - `QuickCullCore/Concurrency/AsyncTimeout.swift` - deadline around an unabortable async operation (cache wipe).
+- `QuickCullCore/Concurrency/OffPool.swift` - runs blocking demosaic/JPEG-encode work off the cooperative pool.
 
 `QuickCullCore/Decoding/`
 

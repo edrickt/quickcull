@@ -57,7 +57,7 @@ The build compiles LibRaw 0.22.1 into `Build/libraw/` the first time, which take
 
 ## Supported formats
 
-Raw decoded with LibRaw: Canon CR2, CR3; Nikon NEF, NRW; Sony ARW, SRF, SR2; Fujifilm RAF; Olympus and OM System ORF; Panasonic RW2; Pentax PEF, DNG; Leica and Ricoh DNG; Hasselblad 3FR, FFF; Phase One IIQ; Sigma X3F; Samsung SRW; Kodak DCR, KDC; Epson ERF.
+Raw decoded with LibRaw: Canon CR2, CR3; Nikon NEF, NRW; Sony ARW, SRF, SR2; Fujifilm RAF; Olympus and OM System ORF; Panasonic RW2; Pentax PEF, DNG; Leica and Ricoh DNG; Hasselblad 3FR, FFF; Phase One IIQ; Samsung SRW; Kodak DCR, KDC; Epson ERF.
 
 Standard formats decoded with ImageIO: JPEG (JPG, JPEG), PNG, HEIC and HEIF. Orientation is baked into pixels.
 
@@ -117,7 +117,7 @@ Build the test bundle, then run it directly with `xcrun xctest`:
 
     xcrun xctest /tmp/qc-dd/Build/Products/Debug/QuickCullCoreTests.xctest
 
-311 tests cover the decoder, cache, session, windows, key map, commit, move, and the full import pipeline.
+323 tests cover the decoder, cache, session, windows, key map, commit, move, and the full import pipeline.
 
 #### Fixtures
 
