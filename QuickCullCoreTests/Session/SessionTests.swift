@@ -75,33 +75,33 @@ final class SessionTests: XCTestCase {
 
     func testCurrentIndexChangeIsObservable() async {
         let session = Session(files: TestFixtures.makeFiles(["a.cr2", "b.cr2"]))
-        var fired = false
+        let fired = LockedFlag()
         withObservationTracking {
             _ = session.currentIndex
         } onChange: {
-            fired = true
+            fired.isOn = true
         }
         session.move(by: 1)
         // onChange is delivered on a later runloop turn.
-        for _ in 0..<10 where !fired {
+        for _ in 0..<10 where !fired.isOn {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertTrue(fired, "currentIndex change must fire observation (filmstrip border depends on it)")
+        XCTAssertTrue(fired.isOn, "currentIndex change must fire observation (filmstrip border depends on it)")
     }
 
     func testFlagChangesAreObservable() async {
         let session = Session(files: TestFixtures.makeFiles(["a.cr2", "b.cr2"]))
-        var fired = false
+        let fired = LockedFlag()
         withObservationTracking {
             _ = session.isFlagged(session.files[0])
         } onChange: {
-            fired = true
+            fired.isOn = true
         }
         session.toggleFlag()
-        for _ in 0..<10 where !fired {
+        for _ in 0..<10 where !fired.isOn {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertTrue(fired, "flag changes must fire observation (badges depend on it)")
+        XCTAssertTrue(fired.isOn, "flag changes must fire observation (badges depend on it)")
     }
 
     // MARK: Filter

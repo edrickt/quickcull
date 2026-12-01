@@ -13,10 +13,11 @@ import QuickCullCore
 /// first press activates the button underneath.
 struct DropdownMenu<Label: View>: View {
     struct Item: Identifiable {
-        /// The title doubles as the identity: it is unique inside a menu, and
-        /// a stable id keeps `ForEach` diffing (and hover) intact across the
-        /// menu's frequent parent re-renders. A fresh `UUID()` per render
-        /// re-created every row instead.
+        /// Stable identity for `ForEach` diffing and hover. It must not be the
+        /// title: several titles embed a live count (`"Trash R (\(counts.red))"`),
+        /// and flagging with the menu open then re-created every row — the hover
+        /// highlight dropped out under the cursor. Callers that put a count in
+        /// the title pass a fixed key.
         let id: String
         let title: String
         let destructive: Bool
@@ -27,9 +28,9 @@ struct DropdownMenu<Label: View>: View {
         let iconColor: Color?
         let action: () -> Void
 
-        init(_ title: String, destructive: Bool = false, disabled: Bool = false,
+        init(_ title: String, key: String? = nil, destructive: Bool = false, disabled: Bool = false,
              icon: String? = nil, iconColor: Color? = nil, action: @escaping () -> Void) {
-            self.id = title
+            self.id = key ?? title
             self.title = title
             self.destructive = destructive
             self.disabled = disabled
@@ -255,6 +256,11 @@ struct FrameAnchor: NSViewRepresentable {
 
 final class AnchorNSView: NSView {
     var onFrame: (CGRect, CGFloat) -> Void = { _, _ in }
+    /// `report()` is called from `updateNSView` on every SwiftUI update and from
+    /// every AppKit layout pass. Writing the caller's `@State` unconditionally
+    /// from those points invalidates the view that caused the update, so the
+    /// last value is compared and only a real change is reported.
+    private var lastReported: (CGRect, CGFloat)?
 
     /// The anchor exists only to report its frame; it must never intercept
     /// clicks meant for the controls underneath.
@@ -274,6 +280,10 @@ final class AnchorNSView: NSView {
     /// window's content width.
     func report() {
         guard let window else { return }
-        onFrame(convert(bounds, to: nil), window.contentView?.bounds.width ?? 0)
+        let frame = convert(bounds, to: nil)
+        let width = window.contentView?.bounds.width ?? 0
+        if let lastReported, lastReported.0 == frame, lastReported.1 == width { return }
+        lastReported = (frame, width)
+        onFrame(frame, width)
     }
 }

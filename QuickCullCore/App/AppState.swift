@@ -37,6 +37,11 @@ public final class AppState {
     private var gridAnchorID: String?
     public private(set) var session: Session?
     public private(set) var importFailures: [DecodeOutcome] = []
+    /// Files the import never got to because writing to the preview cache
+    /// failed. They stay in the session (freeing disk keeps the shoot), but
+    /// nothing will decode them until a re-import, so the banner says how many
+    /// there are instead of reporting only the cache failures (A-01).
+    public private(set) var importNotDecodedFiles: [SessionFile] = []
     /// Failure ids the user already dismissed from the banner. The import can
     /// surface failures again while it keeps decoding, and at its completed
     /// event; a later failure must not resurrect ones already acknowledged.
@@ -182,6 +187,7 @@ public final class AppState {
         transitionToEmptySession()
         resetTransientState()
         importFailures = []
+        importNotDecodedFiles = []
         commitFailures = []
         isLoupeActive = false
         gridSelection = []
@@ -195,6 +201,7 @@ public final class AppState {
         importTask?.cancel()
         importTask = nil
         importFailures = []
+        importNotDecodedFiles = []
         gridSelection = []
         gridAnchorID = nil
         resetTransientState()
@@ -293,8 +300,17 @@ public final class AppState {
         sessionGeneration += 1
         let generation = sessionGeneration
         importFailures = []
+        importNotDecodedFiles = []
         commitFailures = []
         resetTransientState()
+        // Release the previous session's windows here, not at the handoff: their
+        // loaders capture that session's file list, so nothing can reuse them,
+        // and for a long shoot they would hold ~61 decoded images (hundreds of
+        // MB of 45 MP raws) for the whole new decode. `windowsGeneration` stays
+        // stale, so `installWindows` rebuilds them.
+        thumbWindow = nil
+        gridThumbs = nil
+        displayImages = nil
         phase = .decoding(completed: 0, total: files.count)
         backgroundDecodeProgress = nil
 
@@ -314,6 +330,9 @@ public final class AppState {
             var processed = 0
             var failures: [DecodeOutcome] = []
             var failedIDs: Set<String> = []
+            /// Every file the engine reported on, so the cache-failure path can
+            /// name the ones that never got decoded.
+            var completedIDs: Set<String> = []
             var isViewing = false
             // Mid-import failures are applied in batches: one session removal,
             // one window re-map and one banner re-sort per batch. Doing that
@@ -330,6 +349,7 @@ public final class AppState {
                 if Task.isCancelled || generation != sessionGeneration { break }
                 switch event {
                 case .fileCompleted(let outcome):
+                    completedIDs.insert(outcome.file.id)
                     if outcome.error != nil {
                         // A file the user already trashed or moved while the
                         // import was still running is not a decode failure to
@@ -455,10 +475,17 @@ public final class AppState {
                     }
                 }
                 // One actionable failure for the whole import, not one per
-                // photo that hit the same unwritable cache.
+                // photo that hit the same unwritable cache. The files the loop
+                // never reached cannot render either, so the banner counts them
+                // separately instead of leaving them as permanent blanks behind
+                // a "1 file" message.
+                let notDecoded = files.filter {
+                    !completedIDs.contains($0.id) && (session?.contains(id: $0.id) ?? false)
+                }
                 surfaceImportFailures(failures + [cacheFailure],
                                       unsupported: unsupportedFailures,
-                                      order: inputOrder)
+                                      order: inputOrder,
+                                      notDecoded: notDecoded)
             }
         }
     }
@@ -497,7 +524,9 @@ public final class AppState {
     /// the background decode finds more failures.
     private func surfaceImportFailures(_ failures: [DecodeOutcome],
                                        unsupported: [DecodeOutcome],
-                                       order: [String: Int]) {
+                                       order: [String: Int],
+                                       notDecoded: [SessionFile] = []) {
+        importNotDecodedFiles = notDecoded.filter { !dismissedImportFailureIDs.contains($0.id) }
         importFailures = (unsupported + failures.sorted {
             (order[$0.file.id] ?? 0) < (order[$1.file.id] ?? 0)
         }).filter { !dismissedImportFailureIDs.contains($0.file.id) }
@@ -570,7 +599,9 @@ public final class AppState {
     /// scrub phase can surface them.
     public func dismissImportFailures() {
         for failure in importFailures { dismissedImportFailureIDs.insert(failure.file.id) }
+        for file in importNotDecodedFiles { dismissedImportFailureIDs.insert(file.id) }
         importFailures = []
+        importNotDecodedFiles = []
     }
 
     public func handle(_ action: CullAction) {
@@ -754,6 +785,13 @@ extension AppState {
         let outcomes = await Task.detached(priority: .userInitiated) {
             TrashCommit(trasher: self.trasher).commit(files: flagged)
         }.value
+        // This completion owns the busy flag and the pending slot it set, so it
+        // clears them even when its session is gone: returning early with
+        // `isCommitting` still true latched the flag in the empty phase.
+        isCommitting = false
+        pendingCommitCount = 0
+        pendingCommitColor = nil
+        pendingCommitFiles = []
         // The session can be torn down or replaced while this runs (New Session
         // is reachable from the menu bar). A stale completion must not write
         // windows or flags for a session that no longer exists.
@@ -765,10 +803,6 @@ extension AppState {
         commitFailures = outcomes.filter { !$0.succeeded }
         commitFailureRevision += 1
         lastCommitColor = commitFailures.isEmpty ? nil : color
-        pendingCommitCount = 0
-        pendingCommitColor = nil
-        pendingCommitFiles = []
-        isCommitting = false
         // `isEmpty` is the projection; a commit made from the empty-filter
         // placeholder leaves it empty while files remain, and that must not
         // read as "the session is finished".
@@ -825,6 +859,14 @@ extension AppState {
         let outcomes = await Task.detached(priority: .userInitiated) {
             MoveCommit(mover: self.mover).commit(files: flagged, to: dest)
         }.value
+        // See `confirmCommit`: the completion clears the busy flag and the
+        // pending slot it set before any generation check, so a replace or a New
+        // Session mid-move cannot latch `isMoving` in the empty phase.
+        isMoving = false
+        pendingMoveCount = 0
+        pendingMoveDestination = nil
+        pendingMoveColor = nil
+        pendingMoveFiles = []
         // See confirmCommit: never write over a session that was replaced or
         // discarded while the move was in flight.
         guard generation == sessionGeneration else { return }
@@ -835,11 +877,6 @@ extension AppState {
         moveFailures = outcomes.filter { !$0.succeeded }
         moveFailureRevision += 1
         lastMoveColor = moveFailures.isEmpty ? nil : color
-        pendingMoveCount = 0
-        pendingMoveDestination = nil
-        pendingMoveColor = nil
-        pendingMoveFiles = []
-        isMoving = false
         // See `confirmCommit`: `totalCount`, not the projection.
         if session.totalCount == 0 {
             transitionToEmptySession()

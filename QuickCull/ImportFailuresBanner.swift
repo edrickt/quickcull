@@ -7,10 +7,11 @@ import QuickCullCore
 /// photo (see `DecodeError.cannotStorePreview`).
 struct ImportFailuresBanner: View {
     let failures: [DecodeOutcome]
+    var notDecoded: [SessionFile] = []
     let onDismiss: () -> Void
 
     var body: some View {
-        let summary = ImportFailureSummary.text(for: failures)
+        let summary = ImportFailureSummary.text(for: failures, notDecoded: notDecoded)
         return HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.yellow)

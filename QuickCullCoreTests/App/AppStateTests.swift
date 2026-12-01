@@ -254,7 +254,7 @@ final class AppStateTests: XCTestCase {
         let jpgURL = try TestFixtures.makeTempDir(name: "mixed")
         defer { try? FileManager.default.removeItem(at: jpgURL) }
         let jpgFile = jpgURL.appendingPathComponent("sidecar.jpg")
-        var bytes = [UInt8](repeating: 120, count: 32 * 32 * 3)
+        let bytes = [UInt8](repeating: 120, count: 32 * 32 * 3)
         let data = Data(bytes)
         let provider = CGDataProvider(data: data as CFData)!
         let image = CGImage(width: 32, height: 32, bitsPerComponent: 8, bitsPerPixel: 24,

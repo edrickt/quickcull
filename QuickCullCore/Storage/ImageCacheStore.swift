@@ -48,12 +48,24 @@ public actor ImageCacheStore {
     /// Authoritative launch-time cleanup: delete everything, recreate.
     public func wipe() throws {
         storeGeneration += 1
+        // Every later write must re-check the directory: a wipe that throws
+        // part-way through must not leave `baseDirEnsured` claiming a
+        // half-deleted cache is ready.
+        baseDirEnsured = false
         let fm = FileManager.default
         if fm.fileExists(atPath: baseURL.path) {
             try fm.removeItem(at: baseURL)
         }
         try fm.createDirectory(at: baseURL, withIntermediateDirectories: true)
-        baseDirEnsured = false
+    }
+
+    /// Publishes a finished temp file under the cache's isolation, so a `wipe()`
+    /// cannot land between the generation check and the rename. Checking before
+    /// an `await`-separated rename left exactly that window open, and a dead
+    /// session's preview could reappear in the fresh cache (AUD-31).
+    private func publish(tmp: URL, at destination: URL, assuming generation: Int) throws {
+        guard isCurrentGeneration(generation) else { throw CacheError.staleGeneration }
+        try Self.moveIntoPlace(tmp: tmp, destination: destination)
     }
 
     /// Cache key: SHA256 of "<standardized path>|<size>|<mtime-us>".
@@ -117,21 +129,42 @@ public actor ImageCacheStore {
         let tmp = destination.appendingPathExtension("tmp-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
-        guard let sink = CGImageDestinationCreateWithURL(
-            tmp as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw CacheError.cannotCreateDestination
-        }
         let q = min(0.95, max(0.5, quality))
-        let props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: q]
-        CGImageDestinationAddImage(sink, bitmap.image, props as CFDictionary)
-        guard CGImageDestinationFinalize(sink) else {
-            throw CacheError.cannotEncode
+        // The encode is the other half of the CPU work (100-400 ms at 45 MP), so
+        // it runs off the cooperative pool for the same reason as the demosaic.
+        let image = bitmap.image
+        var failure = await OffPool.run { Self.encodeJPEG(image, to: tmp, quality: q) }
+        if failure == .cannotCreateDestination {
+            // The directory can vanish under a running session — a second
+            // instance wipes the shared cache on launch — while `baseDirEnsured`
+            // keeps claiming it exists. Without this the next store fails with
+            // ENOENT, the engine reports "could not store the preview", and the
+            // import aborts as if the disk were full.
+            await invalidateBaseDir()
+            try await ensureBaseDirExists()
+            failure = await OffPool.run { Self.encodeJPEG(image, to: tmp, quality: q) }
         }
-        guard await isCurrentGeneration(generation) else {
-            throw CacheError.staleGeneration
-        }
-        try Self.moveIntoPlace(tmp: tmp, destination: destination)
+        if let failure { throw failure }
+        try await publish(tmp: tmp, at: destination, assuming: generation)
         return destination
+    }
+
+    /// Writes the bitmap to `url` as a q75 JPEG. Returns the failure instead of
+    /// throwing so it can cross the dispatch hop in `OffPool.run`.
+    private static func encodeJPEG(_ image: CGImage, to url: URL, quality: CGFloat) -> CacheError? {
+        guard let sink = CGImageDestinationCreateWithURL(
+            url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return .cannotCreateDestination
+        }
+        let props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+        CGImageDestinationAddImage(sink, image, props as CFDictionary)
+        return CGImageDestinationFinalize(sink) ? nil : .cannotEncode
+    }
+
+    /// Hands the next write a directory it has to check instead of trusting the
+    /// cached "exists" flag.
+    private func invalidateBaseDir() {
+        baseDirEnsured = false
     }
 
     /// Publishes a fully written temp file at its cache location.
@@ -140,13 +173,16 @@ public actor ImageCacheStore {
     /// post-cancel store from the previous import), and both can see no
     /// destination before either moves: the loser's `moveItem` then fails with
     /// "item with the same name already exists". Replacing is the same outcome —
-    /// both writes carry this key — so the loser falls back to it.
+    /// both writes carry this key — so the loser falls back to it. A replace
+    /// that also fails is the caller's error: returning normally would report a
+    /// publish that never happened, and the caller would record the preview URL
+    /// and never retry.
     private static func moveIntoPlace(tmp: URL, destination: URL) throws {
         do {
             try FileManager.default.moveItem(at: tmp, to: destination)
         } catch {
             guard FileManager.default.fileExists(atPath: destination.path) else { throw error }
-            _ = try? FileManager.default.replaceItemAt(destination, withItemAt: tmp)
+            _ = try FileManager.default.replaceItemAt(destination, withItemAt: tmp)
         }
     }
 
@@ -191,7 +227,7 @@ public actor ImageCacheStore {
         defer { try? FileManager.default.removeItem(at: tmp) }
         let data = try JSONEncoder().encode(hist)
         try data.write(to: tmp)
-        try Self.moveIntoPlace(tmp: tmp, destination: destination)
+        try await publish(tmp: tmp, at: destination, assuming: generation)
     }
 
     /// Load the raw histogram sidecar; nil when missing or corrupt.
@@ -227,7 +263,7 @@ public actor ImageCacheStore {
     }
 }
 
-public enum CacheError: Error {
+public enum CacheError: Error, Equatable, Sendable {
     case cannotCreateDestination
     case cannotEncode
     /// The cache was wiped while this write was in flight.

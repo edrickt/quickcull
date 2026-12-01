@@ -117,8 +117,15 @@ echo "First launch note (ad-hoc signed):"
 echo "  Finder → Applications → right-click QuickCull → Open → Open"
 echo "  After that it opens normally on double-click."
 echo ""
-read -p "Launch now? [Y/n] " ans
-ans=${ans:-Y}
+# Prompting needs a terminal: with a closed or piped stdin, `read` returns 1 and
+# `set -e` would exit 1 *after* a successful install, so a wrapper cannot tell a
+# failed install from an unanswered prompt.
+if [[ -t 0 ]]; then
+  read -r -p "Launch now? [Y/n] " ans || ans=""
+  ans=${ans:-Y}
+else
+  ans="N"
+fi
 if [[ "$ans" =~ ^[Yy] ]]; then
   open "$DEST/QuickCull.app"
   echo "QuickCull is launching…"

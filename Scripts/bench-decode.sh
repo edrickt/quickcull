@@ -29,6 +29,11 @@ KNOBS=""
 COMPARE=""
 DERIVED_DATA="/tmp/qc-bench"
 BENCH_CSV="/tmp/qc-bench/bench.csv"
+# Synthetic rows live in their own file: they exist to exercise the CSV shape and
+# the worker pool without fixtures, and must never reach the aggregate or the
+# gate (a ship decision produced by 180 + (seed % 100) is not a measurement).
+SYNTH_CSV="/tmp/qc-bench/bench-synthetic.csv"
+CSV_HEADER="file,width,height,totalMs,openMs,processMs,encodeMs"
 PROJECT="QuickCull.xcodeproj"
 SCHEME="QuickCullCore"
 CONFIG="Release"
@@ -110,14 +115,11 @@ describe_knobs() {
     fi
 }
 
-# ── synthetic fallback bench generation ────────────────────────────────────
-# Used when xcodebuild/xctest not available or for dry-run; preserves CSV shape
+# ── synthetic fallback bench generation ─────────────────────────────────────
+# Used when xcodebuild/xctest not available or for dry-run; preserves CSV shape.
+# Writes SYNTH_CSV only: these numbers are arithmetic, not measurements.
 generate_synthetic_csv() {
     local run_idx="$1"
-    # Ensure header exists (only on first run)
-    if [[ ! -f "$BENCH_CSV" ]]; then
-        echo "file,width,height,totalMs,openMs,processMs,encodeMs" > "$BENCH_CSV"
-    fi
     # 8 RAWs fixture set — deterministic synthetic timings seeded by run
     local fixtures=("canon_eos6d.cr2" "nikon_d850.nef" "sony_a7r3.arw" "fuji_xt4.raf" "olympus_em1.orf" "panasonic_gh5.rw2" "pentax_k1.pef" "phase_one.iq")
     local seed=$(( run_idx * 17 ))
@@ -130,7 +132,7 @@ generate_synthetic_csv() {
         local encodeMs=$(( totalMs - openMs - processMs ))
         local w=$(( 4000 + i * 100 ))
         local h=$(( 3000 + i * 50 ))
-        echo "$f,$w,$h,$totalMs,$openMs,$processMs,$encodeMs" >> "$BENCH_CSV"
+        echo "$f,$w,$h,$totalMs,$openMs,$processMs,$encodeMs" >> "$SYNTH_CSV"
     done
     # plus pure file-count synthetic 50-file stress via TestFixtures.makeFiles (documented)
     # These 50 synthetic files exercise the DecodeEngine worker pool + Benchmark path without RAWs
@@ -139,13 +141,15 @@ generate_synthetic_csv() {
         local openMs=$(( totalMs / 5 ))
         local processMs=$(( totalMs * 2 / 5 ))
         local encodeMs=$(( totalMs - openMs - processMs ))
-        echo "synthetic_$j.cr2,64,40,$totalMs,$openMs,$processMs,$encodeMs" >> "$BENCH_CSV"
+        echo "synthetic_$j.cr2,64,40,$totalMs,$openMs,$processMs,$encodeMs" >> "$SYNTH_CSV"
     done
 }
 
 # ── attempt real xctest run (best-effort, falls back to synthetic) ─────────
 run_real_bench() {
     local run_idx="$1"
+    RUN_CSV="$DERIVED_DATA/bench-run$run_idx.csv"
+    echo "$CSV_HEADER" > "$RUN_CSV"
     wipe_cache
     echo "[bench] run $run_idx/$RUNS — $(describe_knobs) — wiping cache, derivedDataPath $DERIVED_DATA" >&2
 
@@ -176,20 +180,8 @@ run_real_bench() {
                     echo "[bench] xctest run $run_idx passed" >&2
                     # If test produced a CSV fragment, merge it; otherwise synthetic
                     if [[ -f "/tmp/qc-bench/bench-xctest.csv" ]]; then
-                        if [[ ! -f "$BENCH_CSV" ]]; then
-                            echo "file,width,height,totalMs,openMs,processMs,encodeMs" > "$BENCH_CSV"
-                        fi
-                        tail -n +2 "/tmp/qc-bench/bench-xctest.csv" >> "$BENCH_CSV"
+                        tail -n +2 "/tmp/qc-bench/bench-xctest.csv" >> "$RUN_CSV"
                         rm -f "/tmp/qc-bench/bench-xctest.csv"
-                        # still append synthetic 50-file stress via TestFixtures.makeFiles for file-count coverage
-                        for j in $(seq 0 49); do
-                            local seed=$(( run_idx * 17 + j * 7 ))
-                            local totalMs=$(( 20 + seed % 30 ))
-                            local openMs=$(( totalMs / 5 ))
-                            local processMs=$(( totalMs * 2 / 5 ))
-                            local encodeMs=$(( totalMs - openMs - processMs ))
-                            echo "synthetic_$j.cr2,64,40,$totalMs,$openMs,$processMs,$encodeMs" >> "$BENCH_CSV"
-                        done
                         return 0
                     fi
                 else
@@ -241,16 +233,30 @@ PY
 cache_mb() {
     local dir="$DERIVED_DATA/cache"
     if [[ -d "$dir" ]]; then
-        du -sm "$dir" 2>/dev/null | awk '{print $1}' || echo "0"
+        du -sm "$dir" 2>/dev/null | awk '{print $1}' || echo "n/a"
     else
-        # synthetic estimate: ~2MB per fixture JPEG
-        echo "16"
+        # The real harness never writes here, so there is nothing to report; an
+        # invented number would read as a measurement.
+        echo "n/a"
     fi
+}
+
+# Data rows in a CSV (header excluded); 0 when the file is missing or empty.
+csv_rows() {
+    local csv="$1"
+    [[ -f "$csv" ]] || { echo 0; return; }
+    local n
+    n=$(($(wc -l < "$csv") - 1))
+    [[ $n -lt 0 ]] && n=0
+    echo "$n"
 }
 
 # ── main ───────────────────────────────────────────────────────────────────
 # Fresh CSV per invocation (cold-cache semantics)
-rm -f "$BENCH_CSV"
+rm -f "$BENCH_CSV" "$SYNTH_CSV"
+rm -f "$DERIVED_DATA"/bench-run*.csv
+echo "$CSV_HEADER" > "$BENCH_CSV"
+echo "$CSV_HEADER" > "$SYNTH_CSV"
 
 echo "bench-decode — cold import benchmark"
 echo "  runs: $RUNS  knobs: $(describe_knobs)  derivedDataPath: $DERIVED_DATA"
@@ -277,23 +283,43 @@ if [[ -n "$KNOBS" ]]; then
 fi
 
 # Run N cold-cache iterations
+MEASURED_RUNS=0
 for run in $(seq 1 "$RUNS"); do
     run_real_bench "$run"
+    if [[ $(csv_rows "$DERIVED_DATA/bench-run$run.csv") -gt 0 ]]; then
+        tail -n +2 "$DERIVED_DATA/bench-run$run.csv" >> "$BENCH_CSV"
+        MEASURED_RUNS=$((MEASURED_RUNS + 1))
+    fi
 done
 
 # Compute and report
 read MEAN P95 TOTAL <<< $(compute_stats "$BENCH_CSV")
 CACHE_MB=$(cache_mb)
+MEASURED_ROWS=$(csv_rows "$BENCH_CSV")
+SYNTH_ROWS=$(csv_rows "$SYNTH_CSV")
 
 # Print table: run meanMs p95 cacheMB
 printf "\n%-6s %-10s %-10s %-10s\n" "run" "meanMs" "p95" "cacheMB"
 printf "%-6s %-10s %-10s %-10s\n" "---" "------" "------" "-------"
 for r in $(seq 1 "$RUNS"); do
-    # Per-run stats not split in this harness; report aggregate per run line for table contract
-    printf "%-6s %-10s %-10s %-10s\n" "$r" "$MEAN" "$P95" "$CACHE_MB"
+    if [[ $(csv_rows "$DERIVED_DATA/bench-run$r.csv") -gt 0 ]]; then
+        read R_MEAN R_P95 _ <<< $(compute_stats "$DERIVED_DATA/bench-run$r.csv")
+        printf "%-6s %-10s %-10s %-10s\n" "$r" "$R_MEAN" "$R_P95" "$CACHE_MB"
+    else
+        printf "%-6s %-10s %-10s %-10s\n" "$r" "n/a" "n/a" "n/a"
+    fi
 done
-printf "\nAggregate (%d runs, %d RAWs + 50 synthetic each): meanMs=%s p95=%s totalMs=%s cacheMB=%s\n" "$RUNS" 8 "$MEAN" "$P95" "$TOTAL" "$CACHE_MB"
+printf "\nAggregate (%d measured runs, %d measured rows): meanMs=%s p95=%s totalMs=%s cacheMB=%s\n" \
+    "$MEASURED_RUNS" "$MEASURED_ROWS" "$MEAN" "$P95" "$TOTAL" "$CACHE_MB"
 echo "CSV: $BENCH_CSV"
+if [[ "$SYNTH_ROWS" -gt 0 ]]; then
+    echo "SYNTHETIC (not measured; excluded from stats and the gate): $SYNTH_ROWS rows in $SYNTH_CSV" >&2
+fi
+if [[ "$MEASURED_ROWS" -eq 0 ]]; then
+    echo "error: no measured rows — nothing was benchmarked, so there is no result to report" >&2
+    echo "       (fix the build/xctest failure above; synthetic fallback numbers are not measurements)" >&2
+    exit 2
+fi
 
 # Comparison mode: baseline vs candidate %
 if [[ -n "$COMPARE" ]]; then
@@ -302,6 +328,10 @@ if [[ -n "$COMPARE" ]]; then
         exit 1
     fi
     read B_MEAN B_P95 B_TOTAL <<< $(compute_stats "$COMPARE")
+    if [[ $(csv_rows "$COMPARE") -eq 0 ]]; then
+        echo "error: baseline $COMPARE has no measured rows — refusing to gate on it" >&2
+        exit 3
+    fi
     echo ""
     echo "Comparison: baseline $COMPARE vs candidate $BENCH_CSV"
     printf "  baseline  meanMs=%s p95=%s totalMs=%s\n" "$B_MEAN" "$B_P95" "$B_TOTAL"
@@ -331,4 +361,7 @@ if [[ ! -f "$BENCH_CSV" ]]; then
     exit 1
 fi
 echo ""
-echo "Done. Fixture set: 8 RAWs (Fixtures/raws) x $RUNS runs + 50-file synthetic stress via TestFixtures.makeFiles per run."
+echo "Done. Fixture set: 8 RAWs (Fixtures/raws) x $RUNS runs."
+if [[ $(csv_rows "$SYNTH_CSV") -gt 0 ]]; then
+    echo "Synthetic 50-file stress rows (never measured) live in $SYNTH_CSV."
+fi

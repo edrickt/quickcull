@@ -5,11 +5,16 @@ import UniformTypeIdentifiers
 struct EmptyStateView: View {
     @Environment(AppState.self) private var appState
     @State private var showImporter = false
+    /// A picker failure (panel could not present, item unresolvable) has no
+    /// file to name, so it cannot go through the failures banner; dropping it
+    /// made the only action on this screen look like it did nothing.
+    @State private var pickerError: String?
 
     var body: some View {
         VStack(spacing: 20) {
             if !appState.importFailures.isEmpty {
                 ImportFailuresBanner(failures: appState.importFailures,
+                                     notDecoded: appState.importNotDecodedFiles,
                                      onDismiss: { appState.dismissImportFailures() })
             }
             Image(systemName: "photo.on.rectangle.angled")
@@ -30,9 +35,19 @@ struct EmptyStateView: View {
         .fileImporter(isPresented: $showImporter,
                       allowedContentTypes: [.item],
                       allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
+            switch result {
+            case .success(let urls):
                 appState.importFiles(urls: urls)
+            case .failure(let error):
+                pickerError = error.localizedDescription
             }
+        }
+        .alert("Could not open the selected files",
+               isPresented: Binding(get: { pickerError != nil },
+                                    set: { if !$0 { pickerError = nil } })) {
+            Button("OK", role: .cancel) { pickerError = nil }
+        } message: {
+            Text(pickerError ?? "")
         }
     }
 }

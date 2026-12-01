@@ -46,6 +46,24 @@ final class AppStateWindowRetargetTests: XCTestCase {
         }
     }
 
+    /// A re-import replaces the session immediately, but the previous session's
+    /// windows (and their decoded bitmaps plus in-flight loaders) used to stay
+    /// alive until the new decode finished — minutes on a long shoot.
+    func testReimportReleasesThePreviousSessionsWindows() async throws {
+        let first = try makeJPEGFiles(1)
+        let state = AppState(decoder: ImageIODecoder(), cache: cache, trasher: StubTrasher())
+        state.importFiles(urls: first)
+        await waitForScrubbing(state)
+        XCTAssertNotNil(state.thumbWindow, "precondition: the first session has windows")
+
+        let second = try makeJPEGFiles(2)
+        state.importFiles(urls: second)
+        XCTAssertNil(state.thumbWindow,
+                     "a re-import must release the previous session's windows, not hold them for the whole decode")
+        XCTAssertNil(state.gridThumbs)
+        XCTAssertNil(state.displayImages)
+    }
+
     /// Regression for the O(shoot) re-decode: flagging under a colour filter
     /// used to rebuild both windows from scratch, dropping every decoded
     /// thumbnail (30 → 0). A retarget keeps all survivors.

@@ -124,4 +124,38 @@ final class ScriptsContractTests: XCTestCase {
         }
         return workingDirectory
     }
+
+    /// The benchmark's synthetic fallback must never feed the reported numbers.
+    /// A ship gate that passes on `180 + (seed % 100)` arithmetic is not a
+    /// measurement, and the previous script averaged those rows into the same
+    /// CSV the `--compare` gate reads.
+    func testBenchSyntheticRowsCannotReachTheReportedNumbers() throws {
+        let script = try String(contentsOf: repoRoot.appendingPathComponent("Scripts/bench-decode.sh"),
+                                encoding: .utf8)
+        XCTAssertTrue(script.contains("SYNTH_CSV="), "synthetic rows need a file of their own")
+
+        guard let generatorStart = script.range(of: "generate_synthetic_csv()"),
+              let generatorEnd = script.range(of: "run_real_bench()",
+                                              options: [],
+                                              range: generatorStart.upperBound..<script.endIndex)
+        else { return XCTFail("bench-decode.sh no longer has the sections this contract pins") }
+        let generator = String(script[generatorStart.lowerBound..<generatorEnd.lowerBound])
+        XCTAssertTrue(generator.contains(">> \"$SYNTH_CSV\""),
+                      "the generator must write the synthetic CSV")
+        XCTAssertFalse(generator.contains(">> \"$BENCH_CSV\""),
+                       "synthetic rows must never be appended to the measured CSV")
+        XCTAssertTrue(script.contains("no measured rows"),
+                      "a run without measured rows must fail instead of reporting synthetic stats")
+        XCTAssertFalse(script.contains("echo \"16\""),
+                       "cacheMB must not be invented when the cache directory is absent")
+    }
+
+    /// `--compare` divides by the baseline total, so a baseline with no measured
+    /// rows turns `0` into a denominator and prints a confident percentage.
+    func testBenchCompareRefusesABaselineWithNoMeasuredRows() throws {
+        let script = try String(contentsOf: repoRoot.appendingPathComponent("Scripts/bench-decode.sh"),
+                                encoding: .utf8)
+        XCTAssertTrue(script.contains("has no measured rows"),
+                      "the comparison gate must refuse a synthetic/empty baseline")
+    }
 }

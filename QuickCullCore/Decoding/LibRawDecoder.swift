@@ -108,11 +108,16 @@ public final class LibRawDecoder: RawDecoding {
             throw DecodeError.invalidOutput
         }
         let dataSize = Int(p.data_size)
-        let dataPtr = withUnsafePointer(to: &processed.pointee.data) { $0 }
-        // Single copy via CFData; provider retains it — no extra Data copy
-        let cfData: CFData? = CFDataCreate(nil, dataPtr.withMemoryRebound(to: UInt8.self, capacity: dataSize) { $0 }, dataSize)
-        guard let cfData,
-              let provider = CGDataProvider(data: cfData) else { throw DecodeError.invalidOutput }
+        // `data` is a flexible-array member declared as `unsigned char data[1]`,
+        // so a pointer to it must not outlive the field access: copy the pixels
+        // inside the pointer's scope instead of handing an escaped pointer (and
+        // a capacity past the declared bound) to `CFDataCreate`.
+        let data = withUnsafePointer(to: &processed.pointee.data) { ptr in
+            Data(bytes: ptr, count: dataSize)
+        }
+        guard let provider = CGDataProvider(data: data as CFData) else {
+            throw DecodeError.invalidOutput
+        }
         guard let image = CGImage(width: Int(p.width), height: Int(p.height),
                                   bitsPerComponent: 8, bitsPerPixel: 24,
                                   bytesPerRow: Int(p.width) * 3,

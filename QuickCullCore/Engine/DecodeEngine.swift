@@ -194,15 +194,9 @@ public actor DecodeEngine {
     }
 
     /// Runs blocking CPU work on a dispatch queue rather than a cooperative
-    /// thread. A demosaic parks its thread for hundreds of milliseconds, and
-    /// the pool has one thread per core, so `workerCount` simultaneous decodes
-    /// on the pool would starve every other async task in the process.
+    /// thread (see `OffPool`).
     private static func offCooperativePool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: work())
-            }
-        }
+        await OffPool.run(work)
     }
 }
 

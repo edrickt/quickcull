@@ -19,7 +19,7 @@ final class TricolorSessionTests: XCTestCase {
         XCTAssertEqual(s.flaggedCount(.yellow), 1)
     }
     func testFilterProjections() {
-        var files = TestFixtures.makeFiles(["a.jpg","b.jpg","c.jpg","d.jpg"])
+        let files = TestFixtures.makeFiles(["a.jpg","b.jpg","c.jpg","d.jpg"])
         let s = Session(files: files)
         _ = s.toggleFlag(color: .red) // a red
         s.move(by: 1); _ = s.toggleFlag(color: .yellow) // b yellow
@@ -36,7 +36,7 @@ final class TricolorSessionTests: XCTestCase {
         XCTAssertEqual(s.flaggedFiles().count, 3)
     }
     func testFilterCombinations() {
-        var files = TestFixtures.makeFiles(["a.jpg","b.jpg","c.jpg","d.jpg"])
+        let files = TestFixtures.makeFiles(["a.jpg","b.jpg","c.jpg","d.jpg"])
         let s = Session(files: files)
         _ = s.toggleFlag(color: .red) // a red
         s.move(by: 1); _ = s.toggleFlag(color: .yellow) // b yellow

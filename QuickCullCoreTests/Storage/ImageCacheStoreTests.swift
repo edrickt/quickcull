@@ -328,4 +328,48 @@ final class ImageCacheStoreTests: XCTestCase {
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: (try store.cacheURL(for: file)).path))
     }
+
+    /// The cache directory can vanish under a running session — a second
+    /// instance wipes the shared cache on launch — while `baseDirEnsured` keeps
+    /// claiming it exists. Without the retry every later store fails with ENOENT
+    /// and the import aborts as if the disk were full.
+    func testStoreRecreatesADirectoryDeletedUnderneathIt() async throws {
+        let file = SessionFile(url: try TestFixtures.makeRawFile(named: "gone.cr2", in: base))
+        let bitmap = RawBitmap(image: TestFixtures.makeCGImage(width: 8, height: 8, color: 5),
+                               width: 8, height: 8, flip: 0)
+        let first = try await store.storeJPEG(bitmap, for: file, quality: 0.75)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+
+        try FileManager.default.removeItem(at: base)
+        let second = try await store.storeJPEG(bitmap, for: file, quality: 0.75)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.path),
+                      "a store must recreate the cache directory instead of failing")
+    }
+
+    /// A publish that could not replace an existing entry must surface the
+    /// error: returning normally made the engine record a preview URL that does
+    /// not exist and never retry.
+    func testAFailedPublishThrowsInsteadOfReportingSuccess() async throws {
+        let file = SessionFile(url: try TestFixtures.makeRawFile(named: "ro.cr2", in: base))
+        let bitmap = RawBitmap(image: TestFixtures.makeCGImage(width: 8, height: 8, color: 6),
+                               width: 8, height: 8, flip: 0)
+        _ = try await store.storeJPEG(bitmap, for: file, quality: 0.75)
+
+        // Read-only directory: the move fails because the destination exists, and
+        // the replace fallback cannot write either.
+        let permissions = try FileManager.default
+            .attributesOfItem(atPath: base.path)[.posixPermissions]
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: base.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: permissions ?? 0o755],
+                                                   ofItemAtPath: base.path)
+        }
+
+        do {
+            _ = try await store.storeJPEG(bitmap, for: file, quality: 0.75)
+            XCTFail("a store that could not publish must not report success")
+        } catch {
+            // expected
+        }
+    }
 }

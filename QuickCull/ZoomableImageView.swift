@@ -436,14 +436,18 @@ private struct LoupeView: View {
                     .shadow(color: .black.opacity(0.3), radius: 2)
             )
             .position(x: lensCenter.x, y: lensCenter.y)
-            // info badge: the real ratio, not a claim
             .overlay(alignment: .bottom) {
+                // Attached to the lens *before* `position`, so it travels with
+                // the lens. Applied after `position` it was laid out against the
+                // whole pane (which `position` makes the view fill) and pushed
+                // past the pane's clipped bottom edge, i.e. invisible.
                 Text(hasSourcePixels ? "100%" : "preview")
                     .font(.caption2.monospaced())
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(.black.opacity(0.65), in: Capsule())
                     .foregroundStyle(.white)
-                    .offset(y: 16)
+                    .fixedSize()
+                    .offset(y: 18)
             }
         }
         .frame(width: container.width, height: container.height)

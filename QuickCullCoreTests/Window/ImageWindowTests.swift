@@ -77,18 +77,18 @@ final class ImageWindowTests: XCTestCase {
 
     func testImagePopulationIsObservable() async {
         let window = ImageWindow(radius: 30, count: count, loader: makeLoader())
-        var fired = false
+        let fired = LockedFlag()
         withObservationTracking {
             _ = window.image(at: 0)
         } onChange: {
-            fired = true
+            fired.isOn = true
         }
         window.setCurrent(0)
         await window.waitUntilSettled()
-        for _ in 0..<10 where !fired {
+        for _ in 0..<10 where !fired.isOn {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertTrue(fired, "image population must fire observation")
+        XCTAssertTrue(fired.isOn, "image population must fire observation")
     }
 
     func testWaitUntilSettledHonorsTimeout() async {
@@ -342,6 +342,60 @@ final class ImageWindowTests: XCTestCase {
         await window.waitUntilSettled(timeout: 2)
         XCTAssertEqual(window.image(at: 2)?.width, 64, "refresh must retry the failed upgrade")
         XCTAssertTrue(window.isFullResolution(at: 2))
+    }
+
+    /// A far jump must cancel the loads it superseded even though they hold no
+    /// image yet: keyed off `images`, the eviction pass could not see them, so
+    /// every abandoned decode still ran — and the photo the user asked for was
+    /// queued behind all of them.
+    func testAFarJumpCancelsLoadsThatHoldNoImageYet() async {
+        let gate = AsyncGate()
+        let cancelled = Counter()
+        let window = ImageWindow(radius: 5, count: 200) { index in
+            await gate.wait()
+            if Task.isCancelled { cancelled.append("#\(index)") }
+            return nil
+        }
+        window.setCurrent(0)
+        // Let the queued loads reach the gate, then jump far outside the window.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        window.setCurrent(150)
+        await gate.open()
+        await window.waitUntilSettled(timeout: 5)
+        XCTAssertTrue(cancelled.contains("#0"),
+                      "the abandoned window must be cancelled before it decodes")
+        XCTAssertFalse(cancelled.contains("#150"),
+                       "the photo the user asked for must still load")
+    }
+
+    /// QC-02 follow-up: a reduced success does not prove the full-res path
+    /// works, so it must not clear a recorded upgrade failure. Clearing on any
+    /// success re-armed the doomed decode the next time the photo re-entered the
+    /// tier.
+    func testAReducedSuccessDoesNotClearAFailedUpgrade() async {
+        let fullCalls = Counter()
+        let reduced = TestFixtures.makeCGImage(width: 32, height: 32, color: 2)
+        let window = ImageWindow(behind: 3, ahead: 3, count: 10,
+                                 loader: { index in
+                                     fullCalls.append("#\(index)")
+                                     return nil
+                                 },
+                                 reducedLoader: { _ in reduced },
+                                 isOutsideFullTier: { index, current in abs(index - current) > 1 })
+        window.setCurrent(5)   // full tier 4,5,6 → every full decode fails
+        await window.waitUntilSettled(timeout: 2)
+        XCTAssertEqual(fullCalls.count(of: "#4"), 1, "precondition: the full load failed once")
+
+        // #4 leaves the tier with no image, so the reduced loader runs and
+        // succeeds — the event that used to clear the recorded failure.
+        window.setCurrent(7)
+        await window.waitUntilSettled(timeout: 2)
+        XCTAssertNotNil(window.image(at: 4), "precondition: a reduced placeholder landed")
+
+        window.setCurrent(5)   // #4 re-enters the tier
+        await window.waitUntilSettled(timeout: 2)
+        XCTAssertEqual(fullCalls.count(of: "#4"), 1,
+                       "a reduced success must not re-arm the failed full-res upgrade")
     }
 
     /// Landing on an index while its reduced load is still in flight must still

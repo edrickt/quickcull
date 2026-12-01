@@ -4,11 +4,22 @@ import XCTest
 final class RawFileIdentityTests: XCTestCase {
     func testSupportedExtensions() {
         for ext in ["cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf",
-                    "rw2", "dng", "pef", "3fr", "fff", "iiq", "x3f", "srw",
+                    "rw2", "dng", "pef", "3fr", "fff", "iiq", "srw",
                     "dcr", "kdc", "erf", "jpg", "jpeg", "png", "heic", "heif"] {
             let url = URL(fileURLWithPath: "/tmp/shoot/IMG_0001.\(ext)")
             XCTAssertTrue(RawFileIdentity.isSupported(url), "\(ext) should be supported")
         }
+    }
+
+    /// Sigma X3F is deliberately not offered: the LibRaw build in
+    /// `Scripts/build-libraw.sh` omits `-DUSE_X3FTOOLS`, so routing it to the
+    /// decoder only produced "could not be decoded (Unspecified error)" — a
+    /// corrupt-photo message for a format the README used to promise. Saying
+    /// "unsupported format" is the honest answer until the build carries the
+    /// define and the suite has an X3F fixture.
+    func testSigmaX3FIsNotAdvertisedAsSupported() {
+        XCTAssertFalse(RawFileIdentity.isSupported(URL(fileURLWithPath: "/a/x.x3f")))
+        XCTAssertNil(RawFileIdentity.decoderKind(for: URL(fileURLWithPath: "/a/x.x3f")))
     }
 
     func testDecoderKindRouting() {

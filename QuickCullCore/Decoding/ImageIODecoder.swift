@@ -18,7 +18,12 @@ public final class ImageIODecoder: RawDecoding {
               let width = props[kCGImagePropertyPixelWidth] as? Int,
               let height = props[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0 else {
-            throw DecodeError.invalidOutput
+            // `CGImageSourceCreateWithURL` succeeds for any existing file (it
+            // parses lazily), so a truncated or zero-byte image reaches here.
+            // That is unreadable input, not a decoder returning something
+            // unusable: the banner should not blame the decoder for a file that
+            // was cut short during a copy off the card.
+            throw DecodeError.cannotOpen("unreadable image")
         }
 
         // Full-resolution decode; the thumbnail API with transform bakes the

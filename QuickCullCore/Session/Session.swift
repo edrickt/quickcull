@@ -256,6 +256,12 @@ public final class Session {
         } else {
             currentPos = 0
         }
+        if let stashed = stashedCurrentID, ids.contains(stashed) {
+            // The stashed photo is being removed: leaving its id behind made the
+            // next `setFilter` resolve a dead anchor through
+            // `idPositions[...] ?? 0`, i.e. silently jump to the first photo.
+            stashedCurrentID = nil
+        }
         for id in ids { flags.removeValue(forKey: id) }
         flagRevision += 1
         // Positions in the ORIGINAL full list: `idPositions` is still the

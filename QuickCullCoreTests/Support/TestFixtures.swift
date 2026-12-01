@@ -17,7 +17,7 @@ enum TestFixtures {
 
     /// A solid-color RGB (no alpha) CGImage.
     static func makeCGImage(width: Int, height: Int, color: UInt8) -> CGImage {
-        var bytes = [UInt8](repeating: color, count: width * height * 3)
+        let bytes = [UInt8](repeating: color, count: width * height * 3)
         let data = Data(bytes)
         let provider = CGDataProvider(data: data as CFData)!
         let image = CGImage(width: width, height: height, bitsPerComponent: 8,
@@ -71,5 +71,20 @@ enum TestFixtures {
         return RawHistogram(bins: bins,
                             luminance: luminance ?? [Int](repeating: 0, count: RawHistogram.binCount),
                             sensorMax: sensorMax)
+    }
+}
+
+/// A boolean written from an observation callback and read by the test.
+///
+/// `withObservationTracking`'s `onChange` closure is `@Sendable`, so a captured
+/// `var` trips the Swift 6 data-race diagnostic even though every one of these
+/// callbacks runs on the main actor with the test.
+final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isOn: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return value }
+        set { lock.lock(); defer { lock.unlock() }; value = newValue }
     }
 }

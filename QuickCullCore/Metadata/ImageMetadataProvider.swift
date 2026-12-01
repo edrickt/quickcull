@@ -42,10 +42,13 @@ public enum ImageMetadataProvider {
         if let cacheJPEGURL {
             dimensions = pixelDimensions(at: cacheJPEGURL)
         }
-        // File size
+        // File size. Stat the resolved target: `url` is the spelling the user
+        // picked and may be a symlink, whose own size and creation date describe
+        // the link, not the photo (the identity rule QS-04 applied to trash and
+        // the cache key). One stat feeds both rows.
+        let attributes = try? FileManager.default.attributesOfItem(atPath: file.resolvedURL.path)
         var fileSize: String?
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: file.url.path),
-           let bytes = attrs[.size] as? NSNumber {
+        if let bytes = attributes?[.size] as? NSNumber {
             fileSize = ByteCountFormatter.string(fromByteCount: bytes.int64Value, countStyle: .file)
         }
         // EXIF via CGImageSource
@@ -117,8 +120,7 @@ public enum ImageMetadataProvider {
         // e.g., unsupported raw) — file creation date. EXIF date always
         // outranks it.
         if dateTaken == nil,
-           let attrs = try? FileManager.default.attributesOfItem(atPath: file.url.path),
-           let cdate = attrs[.creationDate] as? Date {
+           let cdate = attributes?[.creationDate] as? Date {
             dateTaken = DateFormatter.localizedString(from: cdate, dateStyle: .medium, timeStyle: .short)
         }
         // Last resort: the displayed image itself. This is what the user sees

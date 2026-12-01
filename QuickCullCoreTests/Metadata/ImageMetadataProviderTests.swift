@@ -24,6 +24,21 @@ final class ImageMetadataProviderTests: XCTestCase {
         XCTAssertNil(meta.camera) // no EXIF
     }
 
+    /// A photo imported through a symlink must report the target's size, not the
+    /// link's: `attributesOfItem` on the imported spelling describes the link
+    /// (a few bytes), while every other part of the pipeline resolves it.
+    func testFileSizeAndDateComeFromTheResolvedTarget() throws {
+        let target = tmp.appendingPathComponent("real.cr2")
+        try Data(repeating: 0xAB, count: 1_500_000).write(to: target)
+        let link = tmp.appendingPathComponent("link.cr2")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let meta = ImageMetadataProvider.metadata(for: SessionFile(url: link), cgImage: nil)
+        let expected = ByteCountFormatter.string(fromByteCount: 1_500_000, countStyle: .file)
+        XCTAssertEqual(meta.fileSize, expected,
+                       "the link's own size must not be reported as the photo's")
+    }
+
     /// Last-resort fallback: when neither the decoded cache JPEG nor the
     /// source file expose dimensions, the displayed CGImage is used.
     func testDimensionsFallBackToCGImageWhenNoFileMetadata() throws {

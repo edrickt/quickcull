@@ -110,7 +110,7 @@ final class RoutingDecoderTests: XCTestCase {
                 throw DecodeError.cannotOpen("stub failure")
             }
             let width = 8, height = 4
-            var bytes = [UInt8](repeating: 50, count: width * height * 3)
+            let bytes = [UInt8](repeating: 50, count: width * height * 3)
             let data = Data(bytes)
             let provider = CGDataProvider(data: data as CFData)!
             let image = CGImage(width: width, height: height, bitsPerComponent: 8,

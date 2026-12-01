@@ -121,6 +121,23 @@ final class RawHistogramTests: XCTestCase {
         }
     }
 
+    /// The shape guard closes the out-of-range subscript; the value guard closes
+    /// the sums. `samples`/`clipping` reduce over all 256 bins, so an `Int.max`
+    /// count would overflow (trap) in the HUD instead of falling back.
+    func testDecodeRejectsOutOfRangeCounts() throws {
+        func bins(populating value: Int) -> [[Int]] {
+            var channel = [Int](repeating: 0, count: RawHistogram.binCount)
+            channel[0] = value
+            return [channel, channel, channel]
+        }
+        for value in [Int.max, -1] {
+            let payload: [String: Any] = ["bins": bins(populating: value), "sensorMax": 255]
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            XCTAssertThrowsError(try JSONDecoder().decode(RawHistogram.self, from: data),
+                                 "a bin count of \(value) must be rejected")
+        }
+    }
+
     func testDisplayHistogramLuminancePeakForFlatGray() {
         let img = TestFixtures.makeCGImage(width: 32, height: 16, color: 128)
         let h = DisplayHistogram.compute(from: img)

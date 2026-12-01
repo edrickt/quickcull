@@ -23,6 +23,7 @@ struct ScrubView: View {
         VStack(spacing: 0) {
             if !appState.importFailures.isEmpty {
                 ImportFailuresBanner(failures: appState.importFailures,
+                                     notDecoded: appState.importNotDecodedFiles,
                                      onDismiss: { appState.dismissImportFailures() })
             }
             // zIndex lifts the control bar above its later VStack siblings
@@ -418,22 +419,22 @@ struct ScrubView: View {
         let busy = appState.isCommitting || appState.isMoving
             || appState.pendingCommitCount > 0 || appState.pendingMoveCount > 0
         DropdownMenu(items: [
-            .init("Trash R (\(counts.red))", destructive: true,
+            .init("Trash R (\(counts.red))", key: "trash.red", destructive: true,
                   disabled: counts.red == 0 || busy,
                   icon: "circle.fill", iconColor: .red) {
                 if appState.requestCommit(color: .red) { showCommitConfirm = true }
             },
-            .init("Trash Y (\(counts.yellow))", destructive: true,
+            .init("Trash Y (\(counts.yellow))", key: "trash.yellow", destructive: true,
                   disabled: counts.yellow == 0 || busy,
                   icon: "circle.fill", iconColor: .yellow) {
                 if appState.requestCommit(color: .yellow) { showCommitConfirm = true }
             },
-            .init("Trash G (\(counts.green))", destructive: true,
+            .init("Trash G (\(counts.green))", key: "trash.green", destructive: true,
                   disabled: counts.green == 0 || busy,
                   icon: "circle.fill", iconColor: .green) {
                 if appState.requestCommit(color: .green) { showCommitConfirm = true }
             },
-            .init("Trash All Flagged (\(counts.all))", destructive: true,
+            .init("Trash All Flagged (\(counts.all))", key: "trash.all", destructive: true,
                   disabled: counts.all == 0 || busy,
                   icon: "circle.fill") {
                 if appState.requestCommit(color: nil) { showCommitConfirm = true }
@@ -450,29 +451,31 @@ struct ScrubView: View {
         }
         .disabled(busy)
         .help("Move flagged to trash")
+        .accessibilityLabel("Trash flagged photos")
+        .accessibilityValue("\(counts.all) flagged")
         DropdownMenu(items: [
-            .init("Move R (\(counts.red))",
+            .init("Move R (\(counts.red))", key: "move.red",
                   disabled: counts.red == 0 || busy,
                   icon: "circle.fill", iconColor: .red) {
                 if let dest = chooseMoveDestination() {
                     if appState.requestMove(to: dest, color: .red) { showMoveConfirm = true }
                 }
             },
-            .init("Move Y (\(counts.yellow))",
+            .init("Move Y (\(counts.yellow))", key: "move.yellow",
                   disabled: counts.yellow == 0 || busy,
                   icon: "circle.fill", iconColor: .yellow) {
                 if let dest = chooseMoveDestination() {
                     if appState.requestMove(to: dest, color: .yellow) { showMoveConfirm = true }
                 }
             },
-            .init("Move G (\(counts.green))",
+            .init("Move G (\(counts.green))", key: "move.green",
                   disabled: counts.green == 0 || busy,
                   icon: "circle.fill", iconColor: .green) {
                 if let dest = chooseMoveDestination() {
                     if appState.requestMove(to: dest, color: .green) { showMoveConfirm = true }
                 }
             },
-            .init("Move All Flagged (\(counts.all))",
+            .init("Move All Flagged (\(counts.all))", key: "move.all",
                   disabled: counts.all == 0 || busy,
                   icon: "circle.fill") {
                 if let dest = chooseMoveDestination() {
@@ -491,6 +494,8 @@ struct ScrubView: View {
         }
         .disabled(busy)
         .help("Move flagged to folder…")
+        .accessibilityLabel("Move flagged photos to a folder")
+        .accessibilityValue("\(counts.all) flagged")
     }
 
     private func chooseMoveDestination() -> URL? {

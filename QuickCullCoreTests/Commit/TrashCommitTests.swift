@@ -60,7 +60,7 @@ final class TrashCommitTests: XCTestCase {
             try trasher.trash(url: url)
             XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
         } catch {
-            XCTSkip("volume has no Trash location; error surfaced as expected: \(error)")
+            throw XCTSkip("volume has no Trash location; error surfaced as expected: \(error)")
         }
     }
 }

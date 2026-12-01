@@ -29,6 +29,29 @@ final class ImportFailureSummaryTests: XCTestCase {
         XCTAssertFalse(text.contains("decoded"), "a cache failure is not a decode failure")
     }
 
+    /// A cache failure stops the import, so the photos the loop never reached
+    /// cannot render either. Reporting only the cache failure named one file
+    /// while hundreds of slots showed a permanent blank.
+    func testFilesTheCacheFailureLeftUndecodedAreCounted() {
+        let notDecoded = ["d.cr2", "e.cr2"].map {
+            SessionFile(url: URL(fileURLWithPath: "/tmp/shoot/\($0)"))
+        }
+        let text = ImportFailureSummary.text(
+            for: [outcome("c.cr2", .cannotStorePreview("disk full"))],
+            notDecoded: notDecoded)
+        XCTAssertEqual(text,
+                       "1 file could not be cached (check free disk space), 2 files were not decoded: c.cr2, d.cr2, e.cr2")
+    }
+
+    /// A not-decoded-only list still produces a sentence: it is the only signal
+    /// the user gets that part of the shoot never rendered.
+    func testNotDecodedAloneStillProducesASentence() {
+        let text = ImportFailureSummary.text(for: [], notDecoded: [
+            SessionFile(url: URL(fileURLWithPath: "/tmp/shoot/z.cr2")),
+        ])
+        XCTAssertEqual(text, "1 file were not decoded: z.cr2")
+    }
+
     func testUnsupportedFormatIsNotReportedAsADecodeFailure() {
         let text = ImportFailureSummary.text(for: [
             outcome("clip.mov", .cannotOpen(ImportFailureSummary.unsupportedMessage)),

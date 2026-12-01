@@ -19,7 +19,6 @@ public enum RawFileIdentity {
         "pef",             // Pentax
         "3fr", "fff",      // Hasselblad
         "iiq",             // Phase One
-        "x3f",             // Sigma
         "srw",             // Samsung
         "dcr", "kdc",      // Kodak
         "erf",             // Epson

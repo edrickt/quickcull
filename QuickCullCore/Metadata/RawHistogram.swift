@@ -6,6 +6,12 @@ import Foundation
 /// 16383); 255 is used only for rendered DisplayHistogram fallback.
 public struct RawHistogram: Codable, Equatable, Sendable {
     public static let binCount = 256
+    /// Sanity ceiling for one bin's count. A real histogram counts pixels
+    /// (≈10^8 for a 100 MP frame), so this leaves three orders of magnitude of
+    /// headroom while keeping the 256-bin sums in `samples` far below
+    /// `Int.max`: a corrupt sidecar must fall back to "no histogram" instead of
+    /// trapping in the HUD.
+    public static let maxBinCount = 1 << 40
     /// Per-channel counts: [red, green, blue], 256 bins each.
     public let bins: [[Int]]
     /// Overall-exposure luminance (Rec. 709 Y), 256 bins.
@@ -57,6 +63,17 @@ public struct RawHistogram: Codable, Equatable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .luminance, in: c,
                 debugDescription: "expected \(Self.binCount) luminance bins, got \(luminance.count)")
+        }
+        // The shape guard above closes the out-of-range subscript; this one
+        // closes the sums: `samples` and `clipping` reduce over every bin, and
+        // `Int.max`-sized counts would overflow and trap. Negative counts are
+        // nonsense too and would make `clipping` a negative fraction.
+        let bounds = 0...Self.maxBinCount
+        guard bins.allSatisfy({ $0.allSatisfy(bounds.contains) }),
+              luminance.allSatisfy(bounds.contains) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .bins, in: c,
+                debugDescription: "bin counts must be within 0...\(Self.maxBinCount)")
         }
         self.bins = bins
         self.luminance = luminance

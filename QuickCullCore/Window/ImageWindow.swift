@@ -178,8 +178,15 @@ public final class ImageWindow {
                 // so it changes with the write, never when the load is queued:
                 // clearing it up front made the loupe claim "100%" over the
                 // half-size placeholder for the length of the upgrade decode.
-                if useReduced { self.degradedIDs.insert(id) } else { self.degradedIDs.remove(id) }
-                self.upgradeFailedIDs.remove(id)
+                if useReduced {
+                    // A half-size success says nothing about the full-res path:
+                    // clearing a recorded failure here re-armed the doomed
+                    // decode on every tier re-entry (QC-02 follow-up).
+                    self.degradedIDs.insert(id)
+                } else {
+                    self.degradedIDs.remove(id)
+                    self.upgradeFailedIDs.remove(id)
+                }
             } else if Task.isCancelled {
                 // The decode was cancelled before it started (eviction, or a
                 // superseded tier) but the identity is wanted again. Retry,
@@ -268,7 +275,9 @@ public final class ImageWindow {
     /// No-op outside this window's residency and for an image that is already
     /// full-resolution.
     ///
-    /// This is the only place that clears `upgradeFailedIDs` (QC-02).
+    /// A successful full-resolution load and this call are the events that
+    /// clear a recorded upgrade failure; a reduced success deliberately does
+    /// not (QC-02).
     public func refresh(id: String) {
         upgradeFailedIDs.remove(id)
         guard let position = positionsByID[id], isWanted(position) else { return }
@@ -329,13 +338,8 @@ public final class ImageWindow {
         }
         ensuredIndices = positions
         ensuredOrder = positions.sorted()
-        let windowSet = Set(policy.window(around: currentIndex, count: count))
-        // Loads for cells that left the viewport are cancelled before eviction:
-        // they hold no image yet, so nothing else would stop them.
-        for (id, task) in taskByID where !ids.contains(id) {
-            guard let position = positionsByID[id], !windowSet.contains(position) else { continue }
-            task.cancel()
-        }
+        // Loads for cells that left the viewport are cancelled before eviction
+        // by `evictOutsideWindow`, which now walks the in-flight tasks too.
         evictOutsideWindow()
         for i in ensuredOrder where images[i] == nil && !isInFlight(i) {
             startLoad(i)
@@ -346,7 +350,21 @@ public final class ImageWindow {
     /// cancels its queued load, so a superseded decode never burns CPU for an
     /// image the user has left behind. Eviction targets come from the tested
     /// `WindowPolicy.toEvict` minus the ensured viewport.
+    ///
+    /// The cancel pass walks the *tasks*, not `images`: a load that has not
+    /// published yet holds no image, so `toEvict` cannot see it, and it is the
+    /// only kind that can still be stopped before it decodes. Cancelling from
+    /// the resident set alone let a far jump run the whole abandoned window
+    /// first while the photo the user asked for waited at the back of the
+    /// limiter's FIFO.
     private func evictOutsideWindow() {
+        let windowSet = Set(policy.window(around: currentIndex, count: count))
+        for (id, task) in taskByID {
+            guard let position = positionsByID[id] else { continue }
+            if !windowSet.contains(position), !ensuredIndices.contains(position) {
+                task.cancel()
+            }
+        }
         let outside = policy.toEvict(resident: Set(images.keys), current: currentIndex, count: count)
         for i in outside where !ensuredIndices.contains(i) {
             images.removeValue(forKey: i)
@@ -569,9 +587,10 @@ public final class ImageWindow {
     ///
     /// Memory is bounded by the window extent, never by shoot size: 16
     /// full-res + 15 half-size 20 MP images ≈ 1.2 GB fresh (fits 8 GB machines
-    /// for typical shoots), rising toward ≈1.7 GB once scrubbed across the
-    /// window because a visited image stays full-res until evicted
-    /// (~3.6 GB at 45 MP). The tier is tunable via
+    /// for typical shoots), rising toward ≈1.9 GB once scrubbed across the
+    /// window because a visited image stays full-res until evicted — every one
+    /// of the 31 slots, i.e. ≈4.2 GB at 45 MP at 3 bytes per pixel (ImageIO can
+    /// return 4, so budget ≈5.6 GB). The tier is tunable via
     /// `defaults write com.quickcull.app displayFullResBehind N` /
     /// `displayFullResAhead N`. Decodes share a gate so a fill never fires
     /// many parallel ~100+ MB decodes at once.

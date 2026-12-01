@@ -10,8 +10,13 @@ import Foundation
 /// prevent.
 public enum ImportFailureSummary {
     /// Human-readable, single-line summary. Empty for no failures.
-    public static func text(for failures: [DecodeOutcome]) -> String {
-        guard !failures.isEmpty else { return "" }
+    /// - Parameter notDecoded: files the import never reached because writing
+    ///   the preview cache failed. They are not decode failures (nothing was
+    ///   attempted), but they will not render either, so they are counted
+    ///   separately — otherwise the banner named one cache failure while
+    ///   hundreds of photos showed a permanent blank (A-01).
+    public static func text(for failures: [DecodeOutcome], notDecoded: [SessionFile] = []) -> String {
+        guard !failures.isEmpty || !notDecoded.isEmpty else { return "" }
         var unsupported = 0
         var undecoded = 0
         var uncached = 0
@@ -38,8 +43,9 @@ public enum ImportFailureSummary {
             parts.append(count(undecoded, "could not be decoded") + reason)
         }
         if uncached > 0 { parts.append(count(uncached, "could not be cached (check free disk space)")) }
+        if !notDecoded.isEmpty { parts.append(count(notDecoded.count, "were not decoded")) }
         guard !parts.isEmpty else { return "" }
-        return "\(parts.joined(separator: ", ")): \(names(failures))"
+        return "\(parts.joined(separator: ", ")): \(names(failures: failures, notDecoded: notDecoded))"
     }
 
     /// The message `AppState` uses for a file whose extension is not supported,
@@ -51,10 +57,11 @@ public enum ImportFailureSummary {
         n == 1 ? "1 file \(clause)" : "\(n) files \(clause)"
     }
 
-    private static func names(_ failures: [DecodeOutcome]) -> String {
-        let shown = failures.prefix(3).map { $0.file.url.lastPathComponent }
+    private static func names(failures: [DecodeOutcome], notDecoded: [SessionFile]) -> String {
+        let all = failures.map(\.file) + notDecoded
+        let shown = all.prefix(3).map(\.url.lastPathComponent)
             .joined(separator: ", ")
-        return failures.count > 3 ? shown + ", …" : shown
+        return all.count > 3 ? shown + ", …" : shown
     }
 
     private static func message(of error: DecodeError) -> String {

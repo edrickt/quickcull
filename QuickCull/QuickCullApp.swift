@@ -23,8 +23,20 @@ extension FocusedValues {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isWiping = false
+    /// Set once the scene's `AppState` exists. Quit has to know whether a
+    /// Trash/Move is still running: the batch executes in a detached task, so
+    /// terminating mid-batch leaves the shoot split across two folders with no
+    /// record of which files moved.
+    var appState: AppState?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let appState, appState.isCommitting || appState.isMoving {
+            let alert = NSAlert()
+            alert.messageText = "A Trash or Move is still running"
+            alert.informativeText = "Quit again when it finishes. Stopping now would leave the batch half-done."
+            alert.runModal()
+            return .terminateCancel
+        }
         guard !isWiping else { return .terminateNow }
         isWiping = true
         let cache = ImageCacheStore(baseURL: ImageCacheStore.defaultBaseURL())
@@ -64,6 +76,7 @@ struct QuickCullApp: App {
                     // Both calls are idempotent: a second window (or a restored
                     // scene) must not wipe the cache the running session is
                     // reading from, nor stack a second app-wide key monitor.
+                    appDelegate.appState = appState
                     appState.prepareForLaunch()
                     guard monitor == nil else { return }
                     let m = KeyboardMonitor()

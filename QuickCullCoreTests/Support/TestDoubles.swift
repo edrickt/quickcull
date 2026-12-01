@@ -24,7 +24,7 @@ final class StubDecoder: RawDecoding, @unchecked Sendable {
             throw DecodeError.cannotUnpack("stub failure")
         }
         let width = 8, height = 4
-        var bytes = [UInt8](repeating: 100, count: width * height * 3)
+        let bytes = [UInt8](repeating: 100, count: width * height * 3)
         let data = Data(bytes)
         let provider = CGDataProvider(data: data as CFData)!
         let image = CGImage(width: width, height: height, bitsPerComponent: 8,
@@ -75,7 +75,7 @@ final class SlowStubDecoder: RawDecoding, @unchecked Sendable {
             throw DecodeError.cannotUnpack("stub failure")
         }
         let width = 8, height = 4
-        var bytes = [UInt8](repeating: 100, count: width * height * 3)
+        let bytes = [UInt8](repeating: 100, count: width * height * 3)
         let data = Data(bytes)
         let provider = CGDataProvider(data: data as CFData)!
         let image = CGImage(width: width, height: height, bitsPerComponent: 8,
